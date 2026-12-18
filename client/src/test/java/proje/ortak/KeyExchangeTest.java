@@ -1,0 +1,43 @@
+package proje.ortak;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+
+import java.security.KeyPair;
+import java.util.Arrays;
+import org.junit.jupiter.api.Test;
+
+class KeyExchangeTest {
+
+    /** Bir tam değişim yapar: [0] = istemci anahtarı, [1] = sunucu anahtarı. */
+    private static byte[][] degisim(KeyExchange kex, boolean uzunluklariYaz) throws Exception {
+        KeyPair sunucu = kex.generateKeyPair();
+        byte[] kexServer = sunucu.getPublic().getEncoded();          // KEX_SERVER verisi
+        KeyExchange.ClientResult istemci = kex.clientExchange(kexServer);
+        byte[] kexClient = istemci.message();                         // KEX_CLIENT verisi
+        byte[] sunucuAnahtari = kex.serverFinish(sunucu, kexClient);
+        if (uzunluklariYaz) {
+            // Yalnızca uzunluklar yazdırılır; anahtar değerleri asla yazdırılmaz
+            System.out.println("KEX_SERVER uzunluğu: " + kexServer.length + " bayt");
+            System.out.println("KEX_CLIENT uzunluğu: " + kexClient.length + " bayt");
+        }
+        return new byte[][] {istemci.aesKey(), sunucuAnahtari};
+    }
+
+    @Test
+    void kyberIkiTarafAyniAnahtariUretir() throws Exception {
+        byte[][] k = degisim(KeyExchangeMethod.KYBER.create(), true);
+        assertEquals(16, k[0].length);
+        assertEquals(16, k[1].length);
+        assertArrayEquals(k[0], k[1]);
+    }
+
+    @Test
+    void kyberArtArdaDegisimlerFarkliAnahtarUretir() throws Exception {
+        KeyExchange kex = KeyExchangeMethod.KYBER.create();
+        byte[][] a = degisim(kex, false);
+        byte[][] b = degisim(kex, false);
+        assertFalse(Arrays.equals(a[0], b[0]));
+    }
+}
