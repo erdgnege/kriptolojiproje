@@ -5,3 +5,7 @@ venv/
 .vscode/
 .idea/
 received_files/
+
+# Java / Maven
+target/
+*.class
