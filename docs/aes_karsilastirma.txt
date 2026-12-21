@@ -1,0 +1,36 @@
+Anahtar : 2b7e151628aed2a6abf7158809cf4f3c
+IV (CBC): 000102030405060708090a0b0c0d0e0f
+Metin   : "Merhaba KTU, bu mesaj AES-128 ile şifreleniyor." (48 bayt)
+
+1) Tek blok (16 bayt)
+   Manuel   : 3ad77bb40d7a3660a89ecaf32466ef97
+   Kütüphane: 3ad77bb40d7a3660a89ecaf32466ef97
+   Sonuç: AYNI. İki taraf da aynı AES blok fonksiyonunu çalıştırır.
+
+2) ECB, PKCS#7 dolgu
+   Manuel   : 6d335ca6113baaa297ec0bc59b87f8c3b50d0651e3f72f540afeeb28ce74a1376400590dae8febe2bb31fc52509a74f4a254be88e037ddd9d79fb6411c3f9df8
+   Kütüphane: 6d335ca6113baaa297ec0bc59b87f8c3b50d0651e3f72f540afeeb28ce74a1376400590dae8febe2bb31fc52509a74f4a254be88e037ddd9d79fb6411c3f9df8
+   Sonuç: AYNI. Java'daki PKCS5Padding adı 16 baytlık blokta PKCS#7 ile aynı dolguyu yapar.
+
+3) CBC, PKCS#7 dolgu
+   Manuel   : 12052cd5955550b9c8ede5f6bd55bb7b7bfa29f848da9b0e82923acc8855ba3f7db15c5a2b2d976f885a06bc532e5fc507988f1d7b4e6924650be377c4da1ddb
+   Kütüphane: 12052cd5955550b9c8ede5f6bd55bb7b7bfa29f848da9b0e82923acc8855ba3f7db15c5a2b2d976f885a06bc532e5fc507988f1d7b4e6924650be377c4da1ddb
+   Sonuç: AYNI. Aynı IV verildiği için sonuç aynıdır; IV değişirse şifreli metin tamamen değişir.
+
+4) Dolgusuz ECB (32 baytlık girdi, iki blok aynı)
+   Manuel (PKCS#7): 3ad77bb40d7a3660a89ecaf32466ef973ad77bb40d7a3660a89ecaf32466ef97a254be88e037ddd9d79fb6411c3f9df8 (48 bayt)
+   Kütüphane      : 3ad77bb40d7a3660a89ecaf32466ef973ad77bb40d7a3660a89ecaf32466ef97 (32 bayt)
+   Sonuç: İlk 32 bayt aynı, uzunluk FARKLI.
+   Neden: Manuel sürüm PKCS#7 kullanır; girdi 16'nın katı olduğu için sona 16 tane 0x10
+   içeren tam bir blok daha ekler. Dolgusuz modda bu blok yoktur. Ayrıca ECB'de aynı
+   iki düz blok aynı iki şifreli blok verir: ECB'nin desen sızdırma zayıflığı.
+
+5) GCM (12 bayt IV: cafebabefacedbaddecaf888)
+   Kütüphane     : 4c63157d353e74f50d32cd0a686e076842e51bcf6ec6439b4bccfd7ec2d239233c336c7fd526cb1d5751d3f0aa2339f54f255404c4f69111a28c4148c22077fa (64 bayt)
+   Manuel ECB    : 6d335ca6113baaa297ec0bc59b87f8c3b50d0651e3f72f540afeeb28ce74a1376400590dae8febe2bb31fc52509a74f4a254be88e037ddd9d79fb6411c3f9df8
+   Manuel CTR ilk blok: 4c63157d353e74f50d32cd0a686e0768
+   Kütüphane ilk blok : 4c63157d353e74f50d32cd0a686e0768
+   Sonuç: Tam çıktı FARKLI; ilk blok manuel CTR ile AYNI.
+   Neden: GCM dolgu kullanmaz (çıktı metin boyu + 16 bayt etiket), blokları CTR modunda
+   sayaç şifreleyip XOR'lar ve sonuna GHASH ile hesaplanan 16 baytlık doğrulama etiketi ekler.
+   Manuel kodda GCM yok; ama aynı AES blok fonksiyonuyla sayaç bloğu şifrelenince ilk blok tutar.
