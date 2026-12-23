@@ -7,7 +7,9 @@ import java.io.IOException;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.security.GeneralSecurityException;
 import java.util.concurrent.atomic.AtomicInteger;
+import proje.ortak.AesGcm;
 import proje.ortak.KeyExchange;
 import proje.ortak.KeyExchangeMethod;
 import proje.ortak.Packet;
@@ -107,6 +109,15 @@ public class ClientConnection implements AutoCloseable {
         try {
             while (!closing) {
                 Packet p = PacketProtocol.read(in);
+                if (secure && p.type().encrypted()) {
+                    try {
+                        p = new Packet(p.type(), p.messageId(), AesGcm.decrypt(sessionKey, p.payload()));
+                    } catch (GeneralSecurityException e) {
+                        // Bozuk/sahte veri: metin gösterilmez ve ACK gönderilmez
+                        listener.onError("Şifre çözülemedi");
+                        continue;
+                    }
+                }
                 switch (p.type()) {
                     case TEXT -> {
                         listener.onText(new String(p.payload(), StandardCharsets.UTF_8));
@@ -140,11 +151,10 @@ public class ClientConnection implements AutoCloseable {
         if (out == null || closing) {
             throw new IllegalStateException("Bağlantı açık değil");
         }
-        if (secure) {
-            throw new UnsupportedOperationException("AesGcm sonraki adımda bağlanacak");
-        }
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        byte[] payload = secure ? AesGcm.encrypt(sessionKey, bytes) : bytes;
         int id = nextId.getAndIncrement();
-        send(new Packet(PacketType.TEXT, id, text.getBytes(StandardCharsets.UTF_8)));
+        send(new Packet(PacketType.TEXT, id, payload));
         return id;
     }
 
