@@ -60,4 +60,36 @@ class KeyExchangeTest {
         byte[][] b = degisim(kex, false);
         assertFalse(Arrays.equals(a[0], b[0]));
     }
+
+    @Test
+    void dhIkiTarafAyniAnahtariUretir() throws Exception {
+        byte[][] k = degisim(KeyExchangeMethod.DH.create(), true, "[DH] ");
+        assertEquals(16, k[0].length);
+        assertEquals(16, k[1].length);
+        assertArrayEquals(k[0], k[1]);
+    }
+
+    @Test
+    void dhArtArdaDegisimlerFarkliAnahtarUretir() throws Exception {
+        KeyExchange kex = KeyExchangeMethod.DH.create();
+        byte[][] a = degisim(kex, false);
+        byte[][] b = degisim(kex, false);
+        assertFalse(Arrays.equals(a[0], b[0]));
+    }
+
+    @Test
+    void ecdhIkiTarafAyniAnahtariUretir() throws Exception {
+        byte[][] k = degisim(KeyExchangeMethod.ECDH.create(), true, "[ECDH] ");
+        assertEquals(16, k[0].length);
+        assertEquals(16, k[1].length);
+        assertArrayEquals(k[0], k[1]);
+    }
+
+    @Test
+    void ecdhArtArdaDegisimlerFarkliAnahtarUretir() throws Exception {
+        KeyExchange kex = KeyExchangeMethod.ECDH.create();
+        byte[][] a = degisim(kex, false);
+        byte[][] b = degisim(kex, false);
+        assertFalse(Arrays.equals(a[0], b[0]));
+    }
 }
