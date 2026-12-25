@@ -5,9 +5,13 @@ import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.net.Socket;
+import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.KeyPair;
 import java.util.HexFormat;
+import proje.ortak.AesGcm;
+import proje.ortak.FileReceiver;
 import proje.ortak.KeyExchange;
 import proje.ortak.KeyExchangeMethod;
 import proje.ortak.Packet;
@@ -17,9 +21,15 @@ import proje.ortak.PacketType;
 /**
  * Sunucu tarafında tek bir istemcinin oturumu (Ege).
  * Akış: HELLO -> (güvenli modda KEX_SERVER / KEX_CLIENT) -> READY -> paket döngüsü.
+ *
+ * Güvenli modda sunucu veriyi gönderenin anahtarıyla çözer, ekrana yazar veya kaydeder,
+ * sonra alıcının anahtarıyla yeniden şifreleyip iletir. Bu yüzden şifreleme uçtan uca değil,
+ * her istemci ile sunucu arasındadır.
  */
 public class ClientSession {
     private static final byte[] EMPTY = new byte[0];
+    /** Sunucuya gelen dosyaların kaydedildiği klasör. */
+    static final Path RECEIVED_DIR = Path.of("received_files", "sunucu");
 
     private final Socket socket;
     private final MessageRouter router;
@@ -31,10 +41,18 @@ public class ClientSession {
     private KeyExchangeMethod method;
     /** Güvenli modda bu istemciyle paylaşılan 16 baytlık AES anahtarı. Asla yazdırılmaz. */
     private byte[] sessionKey;
+    /** Bu istemciden gelen dosyayı birleştirir (Muhammet'in sınıfı). */
+    private final FileReceiver fileReceiver;
 
     public ClientSession(Socket socket, MessageRouter router) {
+        this(socket, router, RECEIVED_DIR);
+    }
+
+    /** Testler dosyaları geçici bir klasöre kaydetmek için bu yapıcıyı kullanır. */
+    public ClientSession(Socket socket, MessageRouter router, Path receivedDir) {
         this.socket = socket;
         this.router = router;
+        this.fileReceiver = new FileReceiver(receivedDir);
     }
 
     public String name() {
@@ -80,6 +98,7 @@ public class ClientSession {
             Log.info(name + " için beklenmeyen hata: " + e);
             sendError("Sunucuda hata oluştu");
         } finally {
+            fileReceiver.abort();
             if (registered) {
                 router.unregister(this);
                 Log.info(name + " ayrıldı");
@@ -141,23 +160,71 @@ public class ClientSession {
         }
     }
 
+    /** Metin ve dosya paketleri: çöz, göster veya kaydet, yeniden şifrele, ilet. */
     private void forwardData(Packet p, ClientSession peer) throws IOException {
         if (peer == null) {
             sendError("Karşı istemci bağlı değil");
+            if (p.type() != PacketType.TEXT) fileReceiver.abort();
             return;
         }
-        if (secure || peer.secure) {
-            // Gün 3: gönderenin anahtarıyla çöz, alıcının anahtarıyla yeniden şifrele
-            Log.info(name + ": şifreli veri geldi (" + p.payload().length + " bayt, ilk baytlar "
-                    + hexStart(p.payload()) + "); yeniden şifreleme Gün 3'te eklenecek");
-            sendError("Güvenli modda iletim henüz hazır değil");
-            return;
+
+        // 1) Gönderenin anahtarıyla çöz (güvensiz modda veri zaten açık)
+        byte[] plain;
+        if (secure) {
+            try {
+                plain = AesGcm.decrypt(sessionKey, p.payload());
+            } catch (GeneralSecurityException e) {
+                // GCM etiketi tutmadı: veri bozuk veya yanlış anahtarla şifrelenmiş. İletilmez.
+                Log.info(name + ": şifre çözülemedi, paket iletilmedi");
+                sendError("Şifre çözülemedi, mesaj iletilmedi");
+                return;
+            }
+            if (p.type() == PacketType.TEXT) {
+                Log.info(name + " -> sunucu, şifreli (" + p.payload().length + " bayt, ilk 16 bayt "
+                        + hexStart(p.payload()) + ")");
+            }
+        } else {
+            plain = p.payload();
         }
+
+        // 2) Sunucuda göster veya kaydet
         if (p.type() == PacketType.TEXT) {
             Log.info(name + " -> " + peer.name + " [" + p.messageId() + "]: "
-                    + new String(p.payload(), StandardCharsets.UTF_8));
+                    + new String(plain, StandardCharsets.UTF_8));
+        } else if (!saveFilePart(p.type(), plain)) {
+            return;
         }
-        peer.send(p);
+
+        // 3) Alıcının anahtarıyla yeniden şifrele ve aynı mesaj numarasıyla ilet
+        byte[] outgoing;
+        try {
+            outgoing = peer.secure ? AesGcm.encrypt(peer.sessionKey, plain) : plain;
+        } catch (GeneralSecurityException e) {
+            sendError("Sunucu mesajı yeniden şifreleyemedi");
+            return;
+        }
+        peer.send(new Packet(p.type(), p.messageId(), outgoing));
+    }
+
+    /** Dosya parçasını sunucunun kopyasına ekler. Hata olursa gönderene bildirir ve false döner. */
+    private boolean saveFilePart(PacketType type, byte[] plain) {
+        try {
+            switch (type) {
+                case FILE_START -> {
+                    fileReceiver.start(plain);
+                    String header = new String(plain, StandardCharsets.UTF_8);
+                    Log.info(name + " dosya gönderiyor: " + header.substring(0, header.indexOf('|')));
+                }
+                case FILE_CHUNK -> fileReceiver.chunk(plain);
+                case FILE_END -> Log.info(name + " dosyası sunucuya kaydedildi: " + fileReceiver.finish());
+                default -> throw new IllegalStateException();
+            }
+            return true;
+        } catch (IOException e) {
+            Log.info(name + ": dosya alınamadı: " + e.getMessage());
+            sendError("Dosya sunucuda doğrulanamadı: " + e.getMessage());
+            return false;
+        }
     }
 
     /** Bir oturuma iki thread yazabilir (kendi thread'i ve karşı oturum); PacketProtocol.write bunu kilitler. */
